@@ -1,0 +1,129 @@
+// This is your Prisma schema file.
+// It defines the database structure for the Spin Wheel Game.
+// Learn more: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER MODEL
+// ============================================
+// Stores player and admin accounts.
+// Every user starts with 1000 coins to play with.
+// The 'role' field controls access — only admins can create wheels.
+model User {
+  id           String   @id @default(uuid())
+  username     String   @unique
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  coins        Int      @default(1000)
+  role         String   @default("user") // "user" or "admin"
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  createdWheels  SpinWheel[]            @relation("WheelCreator")
+  wonWheels      SpinWheel[]            @relation("WheelWinner")
+  participations SpinWheelParticipant[]
+  transactions   Transaction[]
+
+  @@map("users")
+}
+
+// ============================================
+// SPIN WHEEL MODEL
+// ============================================
+// Represents a single game session.
+// Status flow: waiting → active → spinning → completed/aborted
+// The three pool columns accumulate coins as players join.
+model SpinWheel {
+  id                    String   @id @default(uuid())
+  creatorId             String   @map("creator_id")
+  entryFee              Int      @map("entry_fee")
+  status                String   @default("waiting") // waiting, active, spinning, completed, aborted
+  winnerPool            Int      @default(0) @map("winner_pool")
+  adminPool             Int      @default(0) @map("admin_pool")
+  appPool               Int      @default(0) @map("app_pool")
+  winnerId              String?  @map("winner_id")
+  maxWaitSeconds        Int      @default(180) @map("max_wait_seconds")
+  eliminationIntervalMs Int      @default(7000) @map("elimination_interval_ms")
+  startedAt             DateTime? @map("started_at")
+  completedAt           DateTime? @map("completed_at")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  // Relations
+  creator      User                   @relation("WheelCreator", fields: [creatorId], references: [id])
+  winner       User?                  @relation("WheelWinner", fields: [winnerId], references: [id])
+  participants SpinWheelParticipant[]
+  transactions Transaction[]
+
+  @@map("spin_wheels")
+}
+
+// ============================================
+// PARTICIPANT MODEL
+// ============================================
+// Junction table linking users to wheels.
+// Tracks each player's status during the game.
+// The eliminationOrder is set when the game starts (random sequence).
+model SpinWheelParticipant {
+  id               String    @id @default(uuid())
+  wheelId          String    @map("wheel_id")
+  userId           String    @map("user_id")
+  status           String    @default("active") // active, eliminated, winner
+  eliminatedAt     DateTime? @map("eliminated_at")
+  eliminationOrder Int?      @map("elimination_order")
+  joinedAt         DateTime  @default(now()) @map("joined_at")
+
+  // Relations
+  wheel SpinWheel @relation(fields: [wheelId], references: [id])
+  user  User      @relation(fields: [userId], references: [id])
+
+  // A user can only join a wheel once
+  @@unique([wheelId, userId])
+  @@map("spin_wheel_participants")
+}
+
+// ============================================
+// TRANSACTION MODEL
+// ============================================
+// Immutable ledger of all coin movements.
+// Every coin operation creates a transaction record.
+// balanceAfter provides an audit snapshot.
+model Transaction {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  wheelId      String?  @map("wheel_id")
+  type         String   // entry_fee, winner_payout, admin_payout, refund
+  amount       Int      // Positive = credit, Negative = debit
+  balanceAfter Int      @map("balance_after")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user  User       @relation(fields: [userId], references: [id])
+  wheel SpinWheel? @relation(fields: [wheelId], references: [id])
+
+  @@map("transactions")
+}
+
+// ============================================
+// GAME CONFIG MODEL
+// ============================================
+// Database-driven configuration.
+// Allows changing game rules without code changes.
+// Example keys: winner_pool_pct, admin_pool_pct, app_pool_pct
+model GameConfig {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  value       String
+  description String?
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("game_config")
+}
